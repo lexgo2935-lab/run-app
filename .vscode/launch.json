@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "RUN RAID (Chrome)",
+      "type": "dart",
+      "request": "launch",
+      "program": "running-final--main/src/app/running_raid_frontend/lib/main.dart",
+      "args": ["-d", "chrome"]
+    }
+  ]
+}
