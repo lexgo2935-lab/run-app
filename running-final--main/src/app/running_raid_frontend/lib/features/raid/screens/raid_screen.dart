@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,12 +7,109 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/raid_provider.dart';
 import '../services/raid_socket_service.dart';
 
-class RaidScreen extends ConsumerWidget {
+enum _BossVisualElement { fire, ice, abyss }
+
+String _resolveBossImageAsset(_BossVisualElement element) {
+  switch (element) {
+    case _BossVisualElement.fire:
+      return 'assets/images/boss_fire_golem.png';
+    case _BossVisualElement.ice:
+      return 'assets/images/boss_frost_wyvern.png';
+    case _BossVisualElement.abyss:
+      return 'assets/images/boss_abyss_hydra.png';
+  }
+}
+
+class RaidScreen extends ConsumerStatefulWidget {
   const RaidScreen({super.key});
+
+  @override
+  ConsumerState<RaidScreen> createState() => _RaidScreenState();
+}
+
+class _RaidScreenState extends ConsumerState<RaidScreen> {
+  static const Color _bgDark = Color(0xFF0E1D16);
+  static const Color _cardDark = Color(0xFF13261D);
+  static const Color _goldBorder = Color(0xFFB8964E);
+  static const Color _goldBright = Color(0xFFE5C57B);
+
+  bool _didConnectLobby = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ensureLobbySocketConnected();
+    });
+  }
+
+  void _ensureLobbySocketConnected() {
+    if (!mounted) return;
+    final authUser = ref.read(authProvider).user;
+    final userId = authUser?.id ?? 'user_local';
+    final nickname = authUser?.nickname ?? '러너';
+    ref.read(raidProvider.notifier).connectLobbySocket(
+          userId: userId,
+          nickname: nickname,
+        );
+    _didConnectLobby = true;
+  }
+
+  _BossVisualElement _resolveElement(String bossName, int index) {
+    if (bossName.contains('서리') ||
+        bossName.contains('와이번') ||
+        bossName.contains('빙결') ||
+        bossName.contains('글라시아')) {
+      return _BossVisualElement.ice;
+    }
+    if (bossName.contains('심연') ||
+        bossName.contains('히드라') ||
+        bossName.contains('어둠') ||
+        bossName.contains('카이저')) {
+      return _BossVisualElement.abyss;
+    }
+    if (bossName.contains('화염') ||
+        bossName.contains('골렘') ||
+        bossName.contains('이그니스')) {
+      return _BossVisualElement.fire;
+    }
+    return _BossVisualElement.values[index % _BossVisualElement.values.length];
+  }
+
+  void _showMatchingRestrictedDialog(
+      BuildContext context, RaidBattleState state) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.timer_off_rounded, color: Colors.red, size: 24),
+            SizedBox(width: 8),
+            Text('매칭 제한 적용 중',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          ],
+        ),
+        content: Text(
+          '무단 이탈 패널티로 레이드 입장이 제한되어 있습니다.\n\n'
+          '• 누적 RP 보정: ${state.penaltyRpDelta} RP (이탈 ${state.abandonCount}회)\n'
+          '• ${state.matchingRestrictionLabel ?? "제한 시간 남음"}',
+          style: const TextStyle(fontSize: 13, height: 1.45),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: FilledButton.styleFrom(backgroundColor: Colors.black87),
+            child: const Text('확인'),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// 관리자(ADMIN) 전용 레이드 개설 다이얼로그 -> POST /api/admin/raids
   void _showCreateRaidDialog(BuildContext context, WidgetRef ref) {
-    final bossNameController = TextEditingController(text: 'Iron Golem');
+    final bossNameController = TextEditingController(text: '심연의 카이저');
     final durationController = TextEditingController(text: '45');
     final targetHpController = TextEditingController(text: '15.0');
     int startAfterMinutes = 15;
@@ -52,15 +148,12 @@ class RaidScreen extends ConsumerWidget {
                   const SizedBox(height: 16),
                   const Row(
                     children: [
-                      Icon(Icons.shield_rounded, color: Color(0xFFE05A36)),
+                      Icon(Icons.shield_rounded, color: Colors.deepOrange),
                       SizedBox(width: 8),
                       Text(
                         'ADMIN · 신규 보스 레이드 개설',
                         style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFF10253B),
-                        ),
+                            fontSize: 17, fontWeight: FontWeight.w900),
                       ),
                     ],
                   ),
@@ -94,8 +187,7 @@ class RaidScreen extends ConsumerWidget {
                         child: TextField(
                           controller: targetHpController,
                           keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
+                              decimal: true),
                           decoration: InputDecoration(
                             labelText: '목표 거리 / 보스 HP (km)',
                             border: OutlineInputBorder(
@@ -118,13 +210,9 @@ class RaidScreen extends ConsumerWidget {
                     items: const [
                       DropdownMenuItem(value: 0, child: Text('즉시 시작 (테스트용)')),
                       DropdownMenuItem(
-                        value: 15,
-                        child: Text('15분 후 시작 (30분 전 대기실)'),
-                      ),
+                          value: 15, child: Text('15분 후 시작 (30분 전 대기실)')),
                       DropdownMenuItem(
-                        value: 30,
-                        child: Text('30분 후 시작 (정규 대기실)'),
-                      ),
+                          value: 30, child: Text('30분 후 시작 (정규 대기실)')),
                     ],
                     onChanged: (v) {
                       if (v != null) setModalState(() => startAfterMinutes = v);
@@ -133,30 +221,40 @@ class RaidScreen extends ConsumerWidget {
                   const SizedBox(height: 18),
                   ElevatedButton(
                     onPressed: () async {
+                      final authUser = ref.read(authProvider).user;
                       final bossName = bossNameController.text.trim().isEmpty
-                          ? 'Iron Golem'
+                          ? '신규 레이드 보스'
                           : bossNameController.text.trim();
                       final duration =
                           int.tryParse(durationController.text.trim()) ?? 45;
                       final targetHp =
                           double.tryParse(targetHpController.text.trim()) ??
-                          15.0;
+                              15.0;
 
-                      await ref
-                          .read(raidProvider.notifier)
-                          .createAdminRaid(
-                            bossName: bossName,
-                            startTime: DateTime.now().add(
-                              Duration(minutes: startAfterMinutes),
-                            ),
-                            durationMinutes: duration,
-                            targetHpKm: targetHp,
-                          );
+                      final created =
+                          await ref.read(raidProvider.notifier).createAdminRaid(
+                                bossName: bossName,
+                                startTime: DateTime.now()
+                                    .add(Duration(minutes: startAfterMinutes)),
+                                durationMinutes: duration,
+                                targetHpKm: targetHp,
+                                requesterId: authUser?.id,
+                                requesterIsAdmin: authUser?.isAdmin,
+                              );
+
+                      if (!created && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('관리자 ID만 레이드를 개설할 수 있습니다.'),
+                            backgroundColor: Colors.redAccent,
+                          ),
+                        );
+                      }
 
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10253B),
+                      backgroundColor: Colors.deepOrange,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(
@@ -165,10 +263,8 @@ class RaidScreen extends ConsumerWidget {
                     ),
                     child: const Text(
                       '레이드 개설 및 대기실 오픈',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                     ),
                   ),
                 ],
@@ -177,94 +273,209 @@ class RaidScreen extends ConsumerWidget {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        bossNameController.dispose();
+        durationController.dispose();
+        targetHpController.dispose();
+      });
+    });
   }
 
-  /// 대기실 참여자 프로필 조회 및 실시간 채팅 바텀시트
-  void _showLobbyChatAndParticipantsSheet(BuildContext context, WidgetRef ref) {
+  /// 대기실 참여자 프로필 조회 및 실시간 채팅 바텀시트 (다크 골드 RPG 스타일)
+  void _showLobbyChatAndParticipantsSheet(
+      BuildContext context, WidgetRef ref) {
+    _ensureLobbySocketConnected();
     final chatController = TextEditingController();
+    final scrollController = ScrollController();
     final authUser = ref.read(authProvider).user;
     final myUserId = authUser?.id ?? 'user_local';
     final myNickname = authUser?.nickname ?? '러너';
 
+    final initialState = ref.read(raidProvider);
+    var participants = List<RaidLobbyParticipant>.from(
+      initialState.lobbyParticipants,
+    );
+    var messages = List<RaidChatMessageEvent>.from(
+      initialState.chatMessages,
+    );
+    final isSocketConnected = initialState.isSocketConnected;
+
+    Color resolveTierAccent(String tier) {
+      final upper = tier.toUpperCase();
+      if (upper.startsWith('PLATINUM')) return const Color(0xFF6EF3D6);
+      if (upper.startsWith('GOLD')) return const Color(0xFFE5C57B);
+      if (upper.startsWith('SILVER')) return const Color(0xFFBCCAD6);
+      return const Color(0xFFC88A5B);
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (ctx) {
-        return Consumer(
-          builder: (ctx, sheetRef, _) {
-            final state = sheetRef.watch(raidProvider);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            void scrollToBottom() {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (scrollController.hasClients) {
+                  scrollController.animateTo(
+                    scrollController.position.maxScrollExtent,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut,
+                  );
+                }
+              });
+            }
 
-            return SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.78,
+            void syncFromProvider() {
+              final latest = ref.read(raidProvider);
+              setSheetState(() {
+                participants = List<RaidLobbyParticipant>.from(
+                  latest.lobbyParticipants,
+                );
+                messages = List<RaidChatMessageEvent>.from(
+                  latest.chatMessages,
+                );
+              });
+            }
+
+            void submitMessage() {
+              final blockReason =
+                  ref.read(raidProvider.notifier).sendLobbyChat(
+                        userId: myUserId,
+                        nickname: myNickname,
+                        rawText: chatController.text,
+                      );
+
+              if (blockReason != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(blockReason),
+                    backgroundColor: const Color(0xFFFF6B5B),
+                  ),
+                );
+              } else {
+                syncFromProvider();
+                chatController.clear();
+                scrollToBottom();
+              }
+            }
+
+            return Container(
+              height: MediaQuery.of(ctx).size.height * 0.82,
+              decoration: BoxDecoration(
+                color: _bgDark,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border.all(
+                  color: _goldBorder.withValues(alpha: 0.75),
+                  width: 1.5,
+                ),
+              ),
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   18,
-                  14,
+                  12,
                   18,
-                  MediaQuery.of(ctx).viewInsets.bottom + 16,
+                  MediaQuery.of(ctx).viewInsets.bottom + 18,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
                       child: Container(
-                        width: 40,
+                        width: 44,
                         height: 4,
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
+                          gradient: const LinearGradient(
+                            colors: [_goldBorder, _goldBright],
+                          ),
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      '대기실 참여자 프로필 & 실시간 채팅',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF10253B),
-                      ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          '대기실 참여자 프로필 & 실시간 채팅',
+                          style: TextStyle(
+                            color: _goldBright,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _cardDark,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSocketConnected
+                                  ? const Color(0xFF69F0AE)
+                                      .withValues(alpha: 0.7)
+                                  : _goldBorder.withValues(alpha: 0.65),
+                            ),
+                          ),
+                          child: Text(
+                            isSocketConnected ? '소켓 연결됨' : '로컬/대기중',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isSocketConnected
+                                  ? const Color(0xFF8BE8A5)
+                                  : _goldBright,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     SizedBox(
-                      height: 68,
+                      height: 76,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        itemCount: state.lobbyParticipants.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemCount: participants.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
                         itemBuilder: (_, idx) {
-                          final p = state.lobbyParticipants[idx];
+                          final p = participants[idx];
+                          final tierAccent = resolveTierAccent(p.tier);
                           return GestureDetector(
                             onTap: () => _showParticipantProfileDialog(ctx, p),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
+                                  horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF3F6FA),
-                                borderRadius: BorderRadius.circular(12),
+                                color: _cardDark,
+                                borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: const Color(0xFFD5DEE8),
+                                  color: tierAccent.withValues(alpha: 0.75),
+                                  width: 1.3,
                                 ),
                               ),
                               child: Row(
                                 children: [
-                                  const CircleAvatar(
-                                    radius: 18,
-                                    backgroundColor: Color(0xFF10253B),
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: _bgDark,
+                                      border: Border.all(
+                                        color: tierAccent,
+                                        width: 1.5,
+                                      ),
+                                    ),
                                     child: Icon(
-                                      Icons.person,
-                                      size: 18,
-                                      color: Colors.white,
+                                      Icons.shield_rounded,
+                                      size: 20,
+                                      color: tierAccent,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 10),
                                   Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment:
@@ -273,16 +484,18 @@ class RaidScreen extends ConsumerWidget {
                                       Text(
                                         p.nickname,
                                         style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF10253B),
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w900,
                                         ),
                                       ),
+                                      const SizedBox(height: 2),
                                       Text(
                                         '${p.tier} · 프로필 보기 >',
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Color(0xFF6B7B8C),
+                                        style: TextStyle(
+                                          color: tierAccent,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
                                     ],
@@ -294,30 +507,37 @@ class RaidScreen extends ConsumerWidget {
                         },
                       ),
                     ),
-                    const Divider(height: 20),
+                    const SizedBox(height: 12),
+                    Container(
+                      height: 1,
+                      color: _goldBorder.withValues(alpha: 0.35),
+                    ),
+                    const SizedBox(height: 10),
                     Expanded(
                       child: ListView.builder(
-                        itemCount: state.chatMessages.length,
+                        controller: scrollController,
+                        itemCount: messages.length,
                         itemBuilder: (_, idx) {
-                          final msg = state.chatMessages[idx];
+                          final msg = messages[idx];
                           if (msg.isSystem) {
                             return Container(
-                              margin: const EdgeInsets.symmetric(vertical: 4),
+                              margin: const EdgeInsets.symmetric(vertical: 6),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
+                                  horizontal: 14, vertical: 8),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF3F6FA),
-                                borderRadius: BorderRadius.circular(8),
+                                color: _cardDark,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: _goldBorder.withValues(alpha: 0.45),
+                                ),
                               ),
                               child: Text(
                                 msg.text,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Color(0xFF6B7B8C),
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 11.5,
+                                  color: _goldBright,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             );
@@ -325,7 +545,7 @@ class RaidScreen extends ConsumerWidget {
 
                           final isMe = msg.senderId == myUserId;
                           return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Column(
                               crossAxisAlignment: isMe
                                   ? CrossAxisAlignment.end
@@ -337,9 +557,9 @@ class RaidScreen extends ConsumerWidget {
                                     Text(
                                       '${msg.nickname} (${msg.tier})',
                                       style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFF6B7B8C),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white70,
                                       ),
                                     ),
                                     if (!isMe) ...[
@@ -347,40 +567,46 @@ class RaidScreen extends ConsumerWidget {
                                       GestureDetector(
                                         onTap: () => _showReportDialog(
                                           ctx,
-                                          sheetRef,
+                                          ref,
                                           msg,
+                                          onAfterKick: () {
+                                            syncFromProvider();
+                                            scrollToBottom();
+                                          },
                                         ),
                                         child: const Text(
                                           '[신고/퇴장]',
                                           style: TextStyle(
-                                            fontSize: 10,
-                                            color: Color(0xFFE05A36),
-                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11,
+                                            color: Color(0xFFFF7B6B),
+                                            fontWeight: FontWeight.w800,
                                           ),
                                         ),
                                       ),
                                     ],
                                   ],
                                 ),
-                                const SizedBox(height: 3),
+                                const SizedBox(height: 5),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
+                                      horizontal: 14, vertical: 10),
                                   decoration: BoxDecoration(
                                     color: isMe
-                                        ? const Color(0xFF2B79B9)
-                                        : const Color(0xFFF1F4F8),
-                                    borderRadius: BorderRadius.circular(12),
+                                        ? const Color(0xFF1F382B)
+                                        : _cardDark,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: isMe
+                                          ? _goldBright.withValues(alpha: 0.75)
+                                          : _goldBorder.withValues(alpha: 0.4),
+                                    ),
                                   ),
                                   child: Text(
                                     msg.text,
-                                    style: TextStyle(
+                                    style: const TextStyle(
+                                      color: Colors.white,
                                       fontSize: 13,
-                                      color: isMe
-                                          ? Colors.white
-                                          : const Color(0xFF10253B),
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
@@ -390,52 +616,72 @@ class RaidScreen extends ConsumerWidget {
                         },
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
-                            controller: chatController,
-                            decoration: InputDecoration(
-                              hintText: '파티원에게 메시지 보내기 (비속어 자동 차단)',
-                              hintStyle: const TextStyle(fontSize: 12),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: _cardDark,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: _goldBorder.withValues(alpha: 0.7),
+                                width: 1.2,
                               ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: TextField(
+                              controller: chatController,
+                              textInputAction: TextInputAction.send,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                              onSubmitted: (_) => submitMessage(),
+                              decoration: const InputDecoration(
+                                hintText: '파티원에게 메시지 보내기 (비속어 자동 차단)',
+                                hintStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white54,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 12),
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        IconButton.filled(
-                          onPressed: () {
-                            final blockReason = sheetRef
-                                .read(raidProvider.notifier)
-                                .sendLobbyChat(
-                                  userId: myUserId,
-                                  nickname: myNickname,
-                                  rawText: chatController.text,
-                                );
-
-                            if (blockReason != null) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(blockReason),
-                                  backgroundColor: Colors.redAccent,
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: submitMessage,
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color(0xFFE7CA83),
+                                  Color(0xFFC29B4B),
+                                ],
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFFD6B263)
+                                      .withValues(alpha: 0.3),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
                                 ),
-                              );
-                            } else {
-                              chatController.clear();
-                            }
-                          },
-                          style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xFF10253B),
+                              ],
+                            ),
+                            child: const Icon(
+                              Icons.send_rounded,
+                              size: 19,
+                              color: Color(0xFF14211A),
+                            ),
                           ),
-                          icon: const Icon(Icons.send_rounded, size: 18),
                         ),
                       ],
                     ),
@@ -446,24 +692,62 @@ class RaidScreen extends ConsumerWidget {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        chatController.dispose();
+        scrollController.dispose();
+      });
+    });
   }
 
   void _showParticipantProfileDialog(
-    BuildContext context,
-    RaidLobbyParticipant p,
-  ) {
+      BuildContext context, RaidLobbyParticipant p) {
+    final upperTier = p.tier.toUpperCase();
+    final tierAccent = upperTier.startsWith('PLATINUM')
+        ? const Color(0xFF6EF3D6)
+        : upperTier.startsWith('GOLD')
+            ? const Color(0xFFE5C57B)
+            : upperTier.startsWith('SILVER')
+                ? const Color(0xFFBCCAD6)
+                : const Color(0xFFC88A5B);
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        backgroundColor: _bgDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: _goldBorder.withValues(alpha: 0.8),
+            width: 1.5,
+          ),
+        ),
         title: Row(
           children: [
-            const CircleAvatar(
-              backgroundColor: Color(0xFF10253B),
-              child: Icon(Icons.directions_run, color: Colors.white),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _cardDark,
+                border: Border.all(
+                  color: tierAccent,
+                  width: 1.6,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: tierAccent.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.shield_rounded,
+                color: tierAccent,
+                size: 22,
+              ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -472,35 +756,71 @@ class RaidScreen extends ConsumerWidget {
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
-                    color: Color(0xFF10253B),
+                    color: Colors.white,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   p.tier,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: Color(0xFF2B79B9),
-                    fontWeight: FontWeight.bold,
+                    color: tierAccent,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ],
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('• 총 누적 주행 거리: ${p.totalDistanceKm.toStringAsFixed(1)} km'),
-            const SizedBox(height: 6),
-            Text('• 보스 레이드 토벌 성공: ${p.raidClearCount}회'),
-            const SizedBox(height: 6),
-            Text('• 착용 러닝화: ${p.mainShoe}'),
-          ],
+        content: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _cardDark,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _goldBorder.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '• 총 누적 주행 거리: ${p.totalDistanceKm.toStringAsFixed(1)} km',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '• 보스 레이드 토벌 성공: ${p.raidClearCount}회',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '• 착용 러닝화: ${p.mainShoe}',
+                style: const TextStyle(
+                  color: _goldBright,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(
+              foregroundColor: _goldBright,
+              textStyle: const TextStyle(fontWeight: FontWeight.w800),
+            ),
             child: const Text('닫기'),
           ),
         ],
@@ -511,18 +831,16 @@ class RaidScreen extends ConsumerWidget {
   void _showReportDialog(
     BuildContext context,
     WidgetRef ref,
-    RaidChatMessageEvent msg,
-  ) {
+    RaidChatMessageEvent msg, {
+    VoidCallback? onAfterKick,
+  }) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text(
-          '채팅 신고 및 퇴장 처리',
-          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-        ),
+        title: const Text('채팅 신고 및 퇴장 처리',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
         content: Text(
-          '[${msg.nickname}] 님의 메시지("${msg.text}")를 비매너/비속어 사유로 신고하고 대기실에서 퇴장시킬까요?',
-        ),
+            '[${msg.nickname}] 님의 메시지("${msg.text}")를 비매너/비속어 사유로 신고하고 대기실에서 퇴장시킬까요?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -530,12 +848,11 @@ class RaidScreen extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () {
-              ref
-                  .read(raidProvider.notifier)
-                  .reportAndKickParticipant(
+              ref.read(raidProvider.notifier).reportAndKickParticipant(
                     targetMessage: msg,
                     reason: '비속어 및 비매너 채팅 신고',
                   );
+              onAfterKick?.call();
               Navigator.pop(ctx);
             },
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
@@ -547,320 +864,596 @@ class RaidScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final raidState = ref.watch(raidProvider);
     final authUser = ref.watch(authProvider).user;
-    final isAdmin = authUser?.isAdmin == true;
+    final isAdmin = ref.read(raidProvider.notifier).isAuthorizedAdmin(
+          userId: authUser?.id,
+          isAdminFlag: authUser?.isAdmin,
+        );
 
-    ref.listen<String?>(raidProvider.select((s) => s.cheatWarningMessage), (
-      prev,
-      next,
-    ) {
-      if (next != null && next != prev) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Row(
-              children: [
-                Icon(Icons.gpp_bad_rounded, color: Colors.red, size: 26),
-                SizedBox(width: 8),
-                Text('부정 주행 경고', style: TextStyle(fontWeight: FontWeight.w900)),
+    if (!_didConnectLobby) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _ensureLobbySocketConnected();
+      });
+    }
+
+    ref.listen<String?>(
+      raidProvider.select((s) => s.kickedReasonMessage),
+      (prev, next) {
+        if (next != null && next != prev) {
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (ctx) => AlertDialog(
+              title: const Text('대기실 강제 퇴장 안내',
+                  style: TextStyle(fontWeight: FontWeight.w900)),
+              content: Text(next),
+              actions: [
+                FilledButton(
+                  onPressed: () {
+                    ref.read(raidProvider.notifier).dismissKickedReason();
+                    ref.read(raidProvider.notifier).exitRaidBattle();
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text('확인'),
+                ),
               ],
             ),
-            content: Text(next, style: const TextStyle(height: 1.4)),
-            actions: [
-              FilledButton(
-                onPressed: () {
-                  ref.read(raidProvider.notifier).dismissCheatWarning();
-                  Navigator.pop(ctx);
-                },
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                child: const Text('확인 (공격 무효화)'),
-              ),
-            ],
-          ),
-        );
-      }
-    });
+          );
+        }
+      },
+    );
 
-    ref.listen<String?>(raidProvider.select((s) => s.kickedReasonMessage), (
-      prev,
-      next,
-    ) {
-      if (next != null && next != prev) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            title: const Text(
-              '대기실 강제 퇴장 안내',
-              style: TextStyle(fontWeight: FontWeight.w900),
+    ref.listen<String?>(
+      raidProvider.select((s) => s.toastNoticeMessage),
+      (prev, next) {
+        if (next != null && next != prev) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(next),
+              duration: const Duration(seconds: 4),
+              behavior: SnackBarBehavior.floating,
             ),
-            content: Text(next),
-            actions: [
-              FilledButton(
-                onPressed: () {
-                  ref.read(raidProvider.notifier).dismissKickedReason();
-                  ref.read(raidProvider.notifier).exitRaidBattle();
-                  Navigator.pop(ctx);
-                },
-                child: const Text('확인'),
-              ),
-            ],
-          ),
-        );
-      }
-    });
-
-    ref.listen<String?>(raidProvider.select((s) => s.toastNoticeMessage), (
-      prev,
-      next,
-    ) {
-      if (next != null && next != prev) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(next),
-            duration: const Duration(seconds: 4),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        ref.read(raidProvider.notifier).clearToastNotice();
-      }
-    });
+          );
+          ref.read(raidProvider.notifier).clearToastNotice();
+        }
+      },
+    );
 
     if (raidState.isInBattle && raidState.activeRoom != null) {
       return const _RaidBattleScreen();
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F6FA),
+      backgroundColor: _bgDark,
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          FloatingActionButton.extended(
-            heroTag: 'lobby_chat_btn',
-            onPressed: () => _showLobbyChatAndParticipantsSheet(context, ref),
-            backgroundColor: const Color(0xFF10253B),
-            foregroundColor: Colors.white,
-            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-            label: Text(
-              '채팅 · 파티원 (${raidState.lobbyParticipants.length})',
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+          GestureDetector(
+            onTap: () => _showLobbyChatAndParticipantsSheet(context, ref),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFFE7CA83),
+                    Color(0xFFC29B4B),
+                  ],
+                ),
+                border: Border.all(
+                  color: const Color(0xFFFFE8A3),
+                  width: 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.chat_bubble_rounded,
+                    size: 18,
+                    color: Color(0xFF14211A),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '채팅 · 파티원 (${raidState.lobbyParticipants.length})',
+                    style: const TextStyle(
+                      color: Color(0xFF14211A),
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           if (isAdmin) ...[
             const SizedBox(height: 10),
-            FloatingActionButton.extended(
-              heroTag: 'admin_create_raid_btn',
-              onPressed: () => _showCreateRaidDialog(context, ref),
-              backgroundColor: const Color(0xFF2B79B9),
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text(
-                '레이드 개설',
-                style: TextStyle(fontWeight: FontWeight.w800),
+            GestureDetector(
+              onTap: () => _showCreateRaidDialog(context, ref),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(26),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFFFF6E4E),
+                      Color(0xFFE64628),
+                    ],
+                  ),
+                  border: Border.all(
+                    color: const Color(0xFFFFB29E),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFFF5733).withValues(alpha: 0.4),
+                      blurRadius: 14,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_rounded,
+                      size: 20,
+                      color: Colors.white,
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      '레이드 개설',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ],
       ),
-      // '노드' 탭 제거 완료: 0 = 홈, 1 = 레이드, 2 = 설정
-      bottomNavigationBar: _RaidBottomNavBar(
-        currentIndex: 1,
-        onTap: (index) {
-          if (index == 0) context.go('/home');
-          if (index == 2) {
-            if (isAdmin) {
-              _showCreateRaidDialog(context, ref);
-            } else {
-              _showLobbyChatAndParticipantsSheet(context, ref);
-            }
-          }
-        },
-      ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 상단 헤더 (뒤로가기 + 타이틀 + 내 러너 티어 요약)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  GestureDetector(
-                    onTap: () => context.go('/home'),
+        child: Stack(
+          children: [
+            // 외곽 골드 이중 프레임
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: _goldBorder.withValues(alpha: 0.65),
+                        width: 1.5,
+                      ),
+                    ),
+                    padding: const EdgeInsets.all(4),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10253B),
                         borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: _goldBorder.withValues(alpha: 0.28),
+                          width: 1,
+                        ),
                       ),
-                      child: const Row(
-                        children: [
-                          Icon(
-                            Icons.arrow_back_rounded,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            '뒤로',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GestureDetector(
+                        onTap: () => context.go('/home'),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: _cardDark,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _goldBorder.withValues(alpha: 0.6),
                             ),
                           ),
+                          child: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 16,
+                            color: _goldBright,
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        '보스 레이드 대기실',
+                        style: TextStyle(
+                          color: _goldBright,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(width: 38),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 1,
+                        color: _goldBorder.withValues(alpha: 0.45),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          '◆  레이드 대기실  ◆',
+                          style: TextStyle(
+                            color: _goldBright,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 46,
+                        height: 1,
+                        color: _goldBorder.withValues(alpha: 0.45),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  if (raidState.penaltyRpDelta != 0 ||
+                      raidState.isMatchingRestricted) ...[
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2B1314),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: const Color(0xFFFF6B5B)
+                                .withValues(alpha: 0.7)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '이탈 패널티: ${raidState.penaltyRpDelta} RP (${raidState.abandonCount}회)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFFF8A80),
+                            ),
+                          ),
+                          if (raidState.matchingRestrictionLabel != null)
+                            Text(
+                              raidState.matchingRestrictionLabel!,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFB74D),
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                  ),
-                  const Text(
-                    '참여 가능 레이드',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF10253B),
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFD5DEE8)),
-                    ),
-                    child: Text(
-                      authUser?.nickname ?? '러너',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF10253B),
-                      ),
+                  ],
+
+                  Expanded(
+                    child: ListView.separated(
+                      padding: const EdgeInsets.only(bottom: 125),
+                      itemCount: raidState.rooms.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 14),
+                      itemBuilder: (context, index) {
+                        final room = raidState.rooms[index];
+                        final element = _resolveElement(room.bossName, index);
+                        return _ElementalRaidRoomCard(
+                          index: index,
+                          room: room,
+                          element: element,
+                          onTap: () async {
+                            final entered = await ref
+                                .read(raidProvider.notifier)
+                                .enterRaidBattle(
+                                  room: room,
+                                  userId: authUser?.id ?? 'user_local',
+                                  nickname: authUser?.nickname ?? '러너',
+                                );
+                            if (!entered && context.mounted) {
+                              _showMatchingRestrictedDialog(
+                                context,
+                                ref.read(raidProvider),
+                              );
+                            }
+                          },
+                        );
+                      },
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 100),
-                  itemCount: raidState.rooms.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final room = raidState.rooms[index];
-                    return GestureDetector(
-                      onTap: () {
-                        ref
-                            .read(raidProvider.notifier)
-                            .enterRaidBattle(
-                              room: room,
-                              userId: authUser?.id ?? 'user_local',
-                              nickname: authUser?.nickname ?? '러너',
-                            );
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFDCE4EE)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF10253B)
-                                  .withValues(alpha: 0.05),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ElementalRaidRoomCard extends StatelessWidget {
+  final int index;
+  final dynamic room;
+  final _BossVisualElement element;
+  final VoidCallback onTap;
+
+  const _ElementalRaidRoomCard({
+    required this.index,
+    required this.room,
+    required this.element,
+    required this.onTap,
+  });
+
+  Color get _accentColor {
+    switch (element) {
+      case _BossVisualElement.fire:
+        return const Color(0xFFFF6A3D);
+      case _BossVisualElement.ice:
+        return const Color(0xFF4CE5FF);
+      case _BossVisualElement.abyss:
+        return const Color(0xFFB46CFF);
+    }
+  }
+
+  List<Color> get _bgGradient {
+    switch (element) {
+      case _BossVisualElement.fire:
+        return const [Color(0xFF2D1610), Color(0xFF171110)];
+      case _BossVisualElement.ice:
+        return const [Color(0xFF102833), Color(0xFF0E1921)];
+      case _BossVisualElement.abyss:
+        return const [Color(0xFF221333), Color(0xFF120D1C)];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = _accentColor;
+    final tiers = (room.participantTiers as List).cast<String>();
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: _bgGradient,
+          ),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.85),
+            width: 1.8,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: accent.withValues(alpha: 0.25),
+              blurRadius: 14,
+              spreadRadius: 0.5,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _RaidCardBackdropPainter(accent: accent),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.black.withValues(alpha: 0.35),
+                            border: Border.all(
+                              color: accent.withValues(alpha: 0.75),
+                              width: 1.6,
                             ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 28,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFEAF2FA),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.bolt_rounded,
-                                    size: 16,
-                                    color: Color(0xFFE05A36),
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.35),
+                                blurRadius: 12,
+                              ),
+                            ],
+                          ),
+                          child: ClipOval(
+                            child: Transform.scale(
+                              scale: 1.18,
+                              child: Image.asset(
+                                _resolveBossImageAsset(element),
+                                width: 72,
+                                height: 72,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => CustomPaint(
+                                  painter: _RaidBossEmblemPainter(
+                                    element: element,
+                                    accent: accent,
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    room.bossName,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF10253B),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '레이드 ${index + 1} · ${room.bossName}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  RichText(
+                                    text: TextSpan(
+                                      children: [
+                                        const TextSpan(
+                                          text: 'HP ',
+                                          style: TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text:
+                                              '${(room.targetHpKm as double).toStringAsFixed(1)}km',
+                                          style: TextStyle(
+                                            color: accent,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ),
-                                Text(
-                                  '목표 ${room.targetHpKm.toStringAsFixed(1)}km',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF475569),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: accent.withValues(alpha: 0.65),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '난이도: ${room.calculatedDifficulty}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '난이도: ${room.calculatedDifficulty} · 참여 티어: ${room.participantTiers.join(', ')} (${room.durationMinutes}분)',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF64748B),
+                                ],
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF2B79B9),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  '시작까지 ${room.remainingTimeBadgeText} · 입장',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '참여 티어: ${tiers.join(', ')} (${room.durationMinutes}분 제한)',
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
+                            children: tiers
+                                .map((tier) => _RaidTierBadge(tier: tier))
+                                .toList(),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 13, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: accent,
+                              width: 1.4,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.3),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${room.remainingTimeBadgeText} · 입장',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 16,
+                                color: accent,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -871,23 +1464,426 @@ class RaidScreen extends ConsumerWidget {
   }
 }
 
-class _RaidBattleScreen extends ConsumerWidget {
+class _RaidTierBadge extends StatelessWidget {
+  final String tier;
+
+  const _RaidTierBadge({required this.tier});
+
+  Color get _tierColor {
+    if (tier.startsWith('PLATINUM')) return const Color(0xFF6EF3D6);
+    if (tier.startsWith('GOLD')) return const Color(0xFFFFD15C);
+    if (tier.startsWith('SILVER')) return const Color(0xFFD5E1EB);
+    return const Color(0xFFCD8B5B);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _tierColor;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.16),
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 1.3),
+          ),
+          child: Icon(
+            Icons.shield_rounded,
+            size: 14,
+            color: color,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          tier,
+          style: TextStyle(
+            color: color,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RaidBossEmblemPainter extends CustomPainter {
+  final _BossVisualElement element;
+  final Color accent;
+
+  _RaidBossEmblemPainter({
+    required this.element,
+    required this.accent,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final paint = Paint()
+      ..color = accent
+      ..style = PaintingStyle.fill;
+
+    if (element == _BossVisualElement.fire) {
+      final flame = Path()
+        ..moveTo(cx, cy - 18)
+        ..quadraticBezierTo(cx + 16, cy - 6, cx + 12, cy + 12)
+        ..lineTo(cx - 12, cy + 12)
+        ..quadraticBezierTo(cx - 16, cy - 6, cx, cy - 18)
+        ..close();
+      canvas.drawPath(flame, paint);
+      final eyePaint = Paint()..color = const Color(0xFF1A0D0A);
+      canvas.drawCircle(Offset(cx - 4, cy - 2), 2.2, eyePaint);
+      canvas.drawCircle(Offset(cx + 4, cy - 2), 2.2, eyePaint);
+    } else if (element == _BossVisualElement.ice) {
+      final wing = Path()
+        ..moveTo(cx, cy - 15)
+        ..lineTo(cx + 16, cy - 4)
+        ..lineTo(cx + 7, cy + 14)
+        ..lineTo(cx, cy + 7)
+        ..lineTo(cx - 7, cy + 14)
+        ..lineTo(cx - 16, cy - 4)
+        ..close();
+      canvas.drawPath(wing, paint);
+    } else {
+      for (final dx in [-9.0, 0.0, 9.0]) {
+        final dy = dx == 0 ? -13.0 : -9.0;
+        canvas.drawCircle(Offset(cx + dx, cy + dy), 4.5, paint);
+        canvas.drawLine(
+          Offset(cx + dx, cy + dy + 3),
+          Offset(cx, cy + 14),
+          Paint()
+            ..color = accent
+            ..strokeWidth = 3.2
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RaidBossEmblemPainter oldDelegate) =>
+      oldDelegate.element != element || oldDelegate.accent != accent;
+}
+
+class _RaidCardBackdropPainter extends CustomPainter {
+  final Color accent;
+
+  _RaidCardBackdropPainter({required this.accent});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.85, -0.3),
+        radius: 0.9,
+        colors: [
+          accent.withValues(alpha: 0.22),
+          Colors.transparent,
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), glowPaint);
+
+    final ringPaint = Paint()
+      ..color = accent.withValues(alpha: 0.14)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    final center = Offset(size.width * 0.84, size.height * 0.42);
+    canvas.drawCircle(center, 42, ringPaint);
+    canvas.drawCircle(center, 28, ringPaint);
+
+    for (int i = 0; i < 8; i++) {
+      final angle = (math.pi * 2 / 8) * i;
+      canvas.drawLine(
+        Offset(
+            center.dx + math.cos(angle) * 28, center.dy + math.sin(angle) * 28),
+        Offset(
+            center.dx + math.cos(angle) * 42, center.dy + math.sin(angle) * 42),
+        ringPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RaidCardBackdropPainter oldDelegate) =>
+      oldDelegate.accent != accent;
+}
+
+class _RaidBattleScreen extends ConsumerStatefulWidget {
   const _RaidBattleScreen();
+
+  @override
+  ConsumerState<_RaidBattleScreen> createState() => _RaidBattleScreenState();
+}
+
+class _RaidBattleScreenState extends ConsumerState<_RaidBattleScreen> {
+  static const Color _bgDark = Color(0xFF0E1D16);
+  static const Color _cardDark = Color(0xFF13261D);
+  static const Color _goldBorder = Color(0xFFB8964E);
+  static const Color _goldBright = Color(0xFFE5C57B);
+
+  bool _didShowDefeatImpact = false;
+
+  Color _resolveBossAccent(String bossName) {
+    if (bossName.contains('서리') ||
+        bossName.contains('와이번') ||
+        bossName.contains('빙결') ||
+        bossName.contains('글라시아')) {
+      return const Color(0xFF4CE5FF);
+    }
+    if (bossName.contains('심연') ||
+        bossName.contains('히드라') ||
+        bossName.contains('어둠') ||
+        bossName.contains('카이저')) {
+      return const Color(0xFFB46CFF);
+    }
+    return const Color(0xFFFF6A3D);
+  }
+
+  _BossVisualElement _resolveElement(String bossName) {
+    if (bossName.contains('서리') ||
+        bossName.contains('와이번') ||
+        bossName.contains('빙결') ||
+        bossName.contains('글라시아')) {
+      return _BossVisualElement.ice;
+    }
+    if (bossName.contains('심연') ||
+        bossName.contains('히드라') ||
+        bossName.contains('어둠') ||
+        bossName.contains('카이저')) {
+      return _BossVisualElement.abyss;
+    }
+    return _BossVisualElement.fire;
+  }
+
+  void _showBossDefeatImpactDialog(
+    BuildContext context, {
+    required String bossName,
+    required double myDistanceKm,
+    required String paceText,
+    required _BossVisualElement element,
+    required Color bossAccent,
+  }) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 22),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF281518), Color(0xFF101E17)],
+            ),
+            border: Border.all(color: _goldBright, width: 2),
+            boxShadow: [
+              BoxShadow(
+                color: bossAccent.withValues(alpha: 0.45),
+                blurRadius: 24,
+                spreadRadius: 2,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF5252).withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFFF8A80)),
+                ),
+                child: const Text(
+                  'VICTORY · BOSS DEFEATED',
+                  style: TextStyle(
+                    color: Color(0xFFFFB4AC),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '$bossName 토벌 성공!',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: _goldBright,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    width: 148,
+                    height: 148,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withValues(alpha: 0.45),
+                      border: Border.all(color: _goldBright, width: 2.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _goldBright.withValues(alpha: 0.35),
+                          blurRadius: 20,
+                        ),
+                      ],
+                    ),
+                    child: ClipOval(
+                      child: ColorFiltered(
+                        colorFilter: ColorFilter.mode(
+                          Colors.black.withValues(alpha: 0.22),
+                          BlendMode.darken,
+                        ),
+                        child: Transform.scale(
+                          scale: 1.18,
+                          child: Image.asset(
+                            _resolveBossImageAsset(element),
+                            width: 148,
+                            height: 148,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => CustomPaint(
+                              painter: _RaidBossEmblemPainter(
+                                element: element,
+                                accent: bossAccent,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 4,
+                    child: Transform.rotate(
+                      angle: -0.08,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD92B2B),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: _goldBright, width: 1.4),
+                        ),
+                        child: const Text(
+                          '격파 완료',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _cardDark,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _goldBorder.withValues(alpha: 0.6)),
+                ),
+                child: Text(
+                  '내 기여 거리: ${myDistanceKm.toStringAsFixed(2)}km · 평균 페이스 $paceText',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFFA7D469),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white70,
+                        side: BorderSide(
+                            color: _goldBorder.withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text(
+                        '전투 화면 보기',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        ref
+                            .read(raidProvider.notifier)
+                            .finishRaidAndShowResult();
+                        _showRaidResultSheet(context, ref);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _goldBright,
+                        foregroundColor: const Color(0xFF14211A),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text(
+                        '결과 정산 보기',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   void _confirmAbandonPenalty(BuildContext context, WidgetRef ref) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        backgroundColor: _bgDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: _goldBorder.withValues(alpha: 0.8),
+            width: 1.5,
+          ),
+        ),
         title: const Row(
           children: [
-            Icon(
-              Icons.warning_amber_rounded,
-              color: Colors.deepOrange,
-              size: 26,
-            ),
+            Icon(Icons.warning_amber_rounded,
+                color: Colors.deepOrange, size: 26),
             SizedBox(width: 8),
-            Text('레이드 무단 이탈 경고', style: TextStyle(fontWeight: FontWeight.w900)),
+            Text(
+              '레이드 무단 이탈 경고',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
           ],
         ),
         content: const Text(
@@ -895,11 +1891,12 @@ class _RaidBattleScreen extends ConsumerWidget {
           '• 티어 포인트(-15 RP) 차감 및 30분 매칭 제한 패널티가 부과됩니다.\n'
           '• 남은 파티원들의 목표 거리가 자동 재보정됩니다.\n\n'
           '정말 이탈하시겠습니까?',
-          style: TextStyle(fontSize: 13, height: 1.45),
+          style: TextStyle(fontSize: 13, height: 1.45, color: Colors.white70),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(foregroundColor: _goldBright),
             child: const Text('계속 달리기'),
           ),
           FilledButton(
@@ -916,53 +1913,41 @@ class _RaidBattleScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final state = ref.watch(raidProvider);
     final room = state.activeRoom!;
     final hpRatio = state.bossMaxHp > 0
         ? (state.bossRemainingHp / state.bossMaxHp).clamp(0.0, 1.0)
         : 0.0;
+    final bossAccent = _resolveBossAccent(room.bossName);
+    final element = _resolveElement(room.bossName);
+    final isBossDefeated = state.isCompleted || hpRatio <= 0.0;
 
-    final currentBossHpNum = (state.bossRemainingHp * 1000).round();
-    final maxBossHpNum = math.max((state.bossMaxHp * 1000).round(), 1);
-    final teamDistanceCurrent = (state.bossMaxHp - state.bossRemainingHp).clamp(
-      0.0,
-      state.bossMaxHp,
-    );
-    final teamDistanceRatio = state.bossMaxHp > 0
-        ? (teamDistanceCurrent / state.bossMaxHp).clamp(0.0, 1.0)
-        : 0.0;
-
-    final currentLapKm = state.myDistanceKm % 1.0;
-    final lapRatio = (currentLapKm / 1.0).clamp(0.0, 1.0);
-    final totalPartyKm = state.rankings.fold<double>(
-      0.0,
-      (sum, item) => sum + item.distanceKm,
-    );
-    final contributionRatio = totalPartyKm > 0
-        ? (state.myDistanceKm / totalPartyKm).clamp(0.0, 1.0)
-        : 0.0;
+    if (isBossDefeated && !_didShowDefeatImpact) {
+      _didShowDefeatImpact = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showBossDefeatImpactDialog(
+          context,
+          bossName: room.bossName,
+          myDistanceKm: state.myDistanceKm,
+          paceText: state.myPaceFormatted,
+          element: element,
+          bossAccent: bossAccent,
+        );
+      });
+    } else if (!isBossDefeated && _didShowDefeatImpact) {
+      _didShowDefeatImpact = false;
+    }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFFBFBFD),
-      // '노드' 탭 제거 완료: 0 = 홈(이탈 확인), 1 = 레이드, 2 = 설정(정산 종료)
-      bottomNavigationBar: _RaidBottomNavBar(
-        currentIndex: 1,
-        onTap: (index) {
-          if (index == 0) _confirmAbandonPenalty(context, ref);
-          if (index == 2) {
-            ref.read(raidProvider.notifier).finishRaidAndShowResult();
-            _showRaidResultSheet(context, ref);
-          }
-        },
-      ),
+      backgroundColor: _bgDark,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 상단 타이틀 바
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -970,40 +1955,52 @@ class _RaidBattleScreen extends ConsumerWidget {
                     onTap: () => _confirmAbandonPenalty(context, ref),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
+                          horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEEF2F6),
-                        borderRadius: BorderRadius.circular(14),
+                        color: _cardDark,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                            color: _goldBorder.withValues(alpha: 0.55)),
                       ),
                       child: const Row(
                         children: [
-                          Icon(
-                            Icons.exit_to_app_rounded,
-                            size: 14,
-                            color: Color(0xFF10253B),
-                          ),
+                          Icon(Icons.exit_to_app_rounded,
+                              size: 14, color: Colors.white70),
                           SizedBox(width: 4),
                           Text(
-                            '이탈',
+                            '중도 이탈',
                             style: TextStyle(
                               fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF10253B),
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white70,
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const Text(
-                    'Boss Raid',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF10253B),
-                      letterSpacing: -0.3,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFE7CA83), Color(0xFFC29B4B)],
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFD6B263).withValues(alpha: 0.25),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                    child: const Text(
+                      'GPS 보정 · 재연결 보호 ON',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF14211A),
+                      ),
                     ),
                   ),
                   GestureDetector(
@@ -1013,246 +2010,133 @@ class _RaidBattleScreen extends ConsumerWidget {
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
+                          horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0E243B),
-                        borderRadius: BorderRadius.circular(14),
+                        color: _cardDark,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                            color: _goldBorder.withValues(alpha: 0.65)),
                       ),
                       child: const Text(
                         '정산 종료',
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          color: _goldBright,
                         ),
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-
-              // 다크 네이비 보스 HP 카드
-              Container(
-                padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0E243B),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF0E243B).withValues(alpha: 0.18),
-                      blurRadius: 12,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Boss Raid: ${room.bossName}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          state.myPaceFormatted,
-                          style: const TextStyle(
-                            color: Color(0xFF9EB0C2),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    _HatchedHpBar(ratio: hpRatio),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'BOSS HP: ${_formatComma(currentBossHpNum)} / ${_formatComma(maxBossHpNum)}',
-                          style: const TextStyle(
-                            color: Color(0xFFD6DEE7),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
-                          ),
-                        ),
-                        Text(
-                          '${(hpRatio * 100).toStringAsFixed(0)}%',
-                          style: const TextStyle(
-                            color: Color(0xFFE05A36),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // 팀 누적 거리 섹션
-              Text(
-                '팀 누적 거리: ${teamDistanceCurrent.toStringAsFixed(1)} / ${state.bossMaxHp.toStringAsFixed(1)} km',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF10253B),
-                  letterSpacing: -0.2,
-                ),
-              ),
-              const SizedBox(height: 10),
-              _BlueProgressBar(ratio: teamDistanceRatio, height: 11),
-              const SizedBox(height: 18),
-
-              // 참여자 4열 그리드 (이름 + 거리 + 준비 완료 배지)
-              _ParticipantsGridSection(rankings: state.rankings),
-              const SizedBox(height: 18),
-
-              // 하단 요약 카드 (현재 랩 거리 & 기여도)
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE5EAF0)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF10253B).withValues(alpha: 0.04),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '현재 랩 거리: ${currentLapKm.toStringAsFixed(1)} km',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF10253B),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _BlueProgressBar(ratio: lapRatio, height: 8),
-                    const SizedBox(height: 16),
-                    Text(
-                      '기여도: ${(contributionRatio * 100).toStringAsFixed(0)}%',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF10253B),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _BlueProgressBar(ratio: contributionRatio, height: 8),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // 레이드 & 필드 검증 [테스트 모드]
+              const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF3F6FA),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFD5DEE8)),
+                  color: _cardDark,
+                  borderRadius: BorderRadius.circular(16),
+                  border:
+                      Border.all(color: _goldBorder.withValues(alpha: 0.65)),
                 ),
                 child: Column(
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          '🛠️ 레이드 & 필드 검증 [테스트 모드]',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF10253B),
-                          ),
+                        const Row(
+                          children: [
+                            Icon(Icons.build_rounded,
+                                size: 15, color: _goldBright),
+                            SizedBox(width: 6),
+                            Text(
+                              '레이드 & 필드 검증 [테스트 모드]',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                         Switch.adaptive(
                           value: state.isMockMode,
+                          activeColor: _goldBright,
                           onChanged: (v) =>
                               ref.read(raidProvider.notifier).toggleMockMode(v),
                         ),
                       ],
                     ),
                     if (state.isMockMode) ...[
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
-                            child: ElevatedButton(
+                            child: OutlinedButton(
                               onPressed: () => ref
                                   .read(raidProvider.notifier)
                                   .triggerMockNormalRun(),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF2B79B9),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                textStyle: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: const Color(0xFF283819),
+                                foregroundColor: const Color(0xFFA7D469),
+                                side:
+                                    const BorderSide(color: Color(0xFF688E38)),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 9),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10)),
                               ),
-                              child: const Text('정상 (+0.15km / 160 SPM)'),
+                              child: const Text(
+                                '정상 (+0.15km)',
+                                style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: ElevatedButton(
                               onPressed: () => ref
                                   .read(raidProvider.notifier)
                                   .triggerMockVehicleCheat(),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFE05A36),
+                                backgroundColor: const Color(0xFFEF6550),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                textStyle: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 9),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10)),
                               ),
-                              child: const Text('치팅 (+0.50km / 0 SPM)'),
+                              child: const Text(
+                                '치팅 (+0.50km)',
+                                style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       SizedBox(
                         width: double.infinity,
-                        child: OutlinedButton.icon(
+                        child: OutlinedButton(
                           onPressed: () => ref
                               .read(raidProvider.notifier)
                               .simulatePartyMemberAbandon(),
-                          icon: const Icon(Icons.person_off_outlined, size: 15),
-                          label: const Text(
-                            '파티원 1명 중도 이탈 시뮬레이션 (목표 HP 보정 테스트)',
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: _bgDark,
+                            foregroundColor: Colors.white70,
+                            side: BorderSide(
+                                color: _goldBorder.withValues(alpha: 0.45)),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10)),
+                          ),
+                          child: const Text(
+                            '파티원 1명 중도 이탈 시뮬레이션',
                             style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
+                                fontSize: 11.5, fontWeight: FontWeight.w700),
                           ),
                         ),
                       ),
@@ -1261,32 +2145,337 @@ class _RaidBattleScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 12),
-
-              // 실시간 전투 로그
+              Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _cardDark,
+                    borderRadius: BorderRadius.circular(22),
+                    border:
+                        Border.all(color: _goldBorder.withValues(alpha: 0.7)),
+                  ),
+                  child: Text(
+                    '내 기록: ${state.myDistanceKm.toStringAsFixed(2)}km · 페이스 ${state.myPaceFormatted}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: _goldBright,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: _cardDark,
+                    borderRadius: BorderRadius.circular(18),
+                    border:
+                        Border.all(color: _goldBorder.withValues(alpha: 0.45)),
+                  ),
+                  child: Text(
+                    '목표 ${state.bossMaxHp.toStringAsFixed(1)}km / 남은 ${state.bossRemainingHp.toStringAsFixed(2)}km',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+              ),
+              if (state.cheatWarningMessage != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF331414),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                        color: const Color(0xFFFF6B5B), width: 1.4),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.gpp_bad_rounded,
+                          color: Color(0xFFFF8A80), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          state.cheatWarningMessage!,
+                          style: const TextStyle(
+                            color: Color(0xFFFFB4AC),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: () => ref
+                            .read(raidProvider.notifier)
+                            .dismissCheatWarning(),
+                        child: const Icon(Icons.close_rounded,
+                            color: Colors.white70, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF3F6FA),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  borderRadius: BorderRadius.circular(20),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF152A20), Color(0xFF0E1D16)],
+                  ),
+                  border: Border.all(
+                    color: bossAccent.withValues(alpha: 0.9),
+                    width: 2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: bossAccent.withValues(alpha: 0.35),
+                      blurRadius: 18,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter:
+                              _RaidBossCardBackdropPainter(accent: bossAccent),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+                        child: Column(
+                          children: [
+                            Text(
+                              room.bossName,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Container(
+                              width: 132,
+                              height: 132,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.black.withValues(alpha: 0.35),
+                                border: Border.all(
+                                  color: _goldBorder.withValues(alpha: 0.85),
+                                  width: 2.2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: bossAccent.withValues(alpha: 0.45),
+                                    blurRadius: 18,
+                                  ),
+                                ],
+                              ),
+                              child: ClipOval(
+                                child: Transform.scale(
+                                  scale: 1.18,
+                                  child: Image.asset(
+                                    _resolveBossImageAsset(element),
+                                    width: 132,
+                                    height: 132,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => CustomPaint(
+                                      painter: _RaidBossEmblemPainter(
+                                        element: element,
+                                        accent: bossAccent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.6),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                    color: _goldBorder.withValues(alpha: 0.7)),
+                              ),
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: LinearProgressIndicator(
+                                      value: hpRatio,
+                                      minHeight: 22,
+                                      backgroundColor: Colors.black,
+                                      valueColor:
+                                          const AlwaysStoppedAnimation<Color>(
+                                        Color(0xFFE0BD6E),
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    'HP ${(hpRatio * 100).toStringAsFixed(1)}%',
+                                    style: const TextStyle(
+                                      color: Color(0xFF14211A),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: _cardDark,
+                  borderRadius: BorderRadius.circular(16),
+                  border:
+                      Border.all(color: _goldBorder.withValues(alpha: 0.55)),
                 ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: state.combatLogs
-                      .map(
-                        (log) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Text(
-                            log,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF334155),
+                  children: [
+                    const Text(
+                      '실시간 레이드 파티원 순위',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: _goldBright,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${state.rankings.length}명 생존',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white60,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...List.generate(state.rankings.length, (idx) {
+                      final r = state.rankings[idx];
+                      final badgeColor = idx == 0
+                          ? const Color(0xFFE5C57B)
+                          : idx == 1
+                              ? const Color(0xFFBCCAD6)
+                              : const Color(0xFFC88A5B);
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 20,
+                              height: 20,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: badgeColor,
+                              ),
+                              child: Text(
+                                '${idx + 1}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF14211A),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${r.nickname}${r.isMe ? " (나)" : ""}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight:
+                                    r.isMe ? FontWeight.w900 : FontWeight.w700,
+                                color: r.isMe
+                                    ? const Color(0xFFA7D469)
+                                    : Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '(${r.distanceKm.toStringAsFixed(2)} km · ${r.pace})',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _cardDark,
+                  borderRadius: BorderRadius.circular(16),
+                  border:
+                      Border.all(color: _goldBorder.withValues(alpha: 0.45)),
+                ),
+                child: Column(
+                  children: [
+                    const Text(
+                      '전투 로그',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: _goldBright,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...state.combatLogs.take(5).map(
+                          (log) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(
+                              log,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: log.contains('치팅')
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: log.contains('치팅')
+                                    ? const Color(0xFFFF8A80)
+                                    : Colors.white70,
+                              ),
                             ),
                           ),
                         ),
-                      )
-                      .toList(),
+                  ],
                 ),
               ),
             ],
@@ -1308,13 +2497,14 @@ class _RaidBattleScreen extends ConsumerWidget {
     showModalBottomSheet(
       context: context,
       isDismissible: false,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      backgroundColor: _bgDark,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(color: _goldBorder.withValues(alpha: 0.75)),
       ),
       builder: (ctx) {
         return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1324,7 +2514,7 @@ class _RaidBattleScreen extends ConsumerWidget {
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF10253B),
+                  color: _goldBright,
                 ),
               ),
               const SizedBox(height: 10),
@@ -1333,25 +2523,24 @@ class _RaidBattleScreen extends ConsumerWidget {
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF2B79B9),
+                  color: Color(0xFFA7D469),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               const Text(
                 '파티원별 데미지 기여도 차트',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF10253B),
+                  color: Colors.white,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               ...state.rankings.map((r) {
-                final ratio = totalPartyKm > 0
-                    ? (r.distanceKm / totalPartyKm)
-                    : 0.0;
+                final ratio =
+                    totalPartyKm > 0 ? (r.distanceKm / totalPartyKm) : 0.0;
                 return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1363,11 +2552,15 @@ class _RaidBattleScreen extends ConsumerWidget {
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
+                              color: Colors.white,
                             ),
                           ),
                           Text(
                             '${r.distanceKm.toStringAsFixed(2)}km (${(ratio * 100).toStringAsFixed(0)}%)',
-                            style: const TextStyle(fontSize: 12),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white70,
+                            ),
                           ),
                         ],
                       ),
@@ -1377,11 +2570,9 @@ class _RaidBattleScreen extends ConsumerWidget {
                         child: LinearProgressIndicator(
                           value: ratio,
                           minHeight: 8,
-                          backgroundColor: const Color(0xFFE6ECF2),
+                          backgroundColor: _cardDark,
                           valueColor: AlwaysStoppedAnimation<Color>(
-                            r.isMe
-                                ? const Color(0xFF2B79B9)
-                                : const Color(0xFF64748B),
+                            r.isMe ? _goldBright : Colors.blueGrey,
                           ),
                         ),
                       ),
@@ -1396,10 +2587,15 @@ class _RaidBattleScreen extends ConsumerWidget {
                   ref.read(raidProvider.notifier).exitRaidBattle();
                 },
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0E243B),
+                  backgroundColor: _cardDark,
+                  foregroundColor: _goldBright,
                   padding: const EdgeInsets.symmetric(vertical: 14),
+                  side: BorderSide(color: _goldBorder.withValues(alpha: 0.7)),
                 ),
-                child: const Text('대기실로 돌아가기'),
+                child: const Text(
+                  '대기실로 돌아가기',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
               ),
             ],
           ),
@@ -1409,293 +2605,45 @@ class _RaidBattleScreen extends ConsumerWidget {
   }
 }
 
-/// 사선 해칭 패턴이 들어간 보스 HP 바
-class _HatchedHpBar extends StatelessWidget {
-  final double ratio;
+class _RaidBossCardBackdropPainter extends CustomPainter {
+  final Color accent;
 
-  const _HatchedHpBar({required this.ratio});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 18,
-      decoration: BoxDecoration(
-        color: const Color(0xFF20374F),
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(9),
-        child: CustomPaint(
-          painter: _HatchedHpPainter(ratio: ratio.clamp(0.0, 1.0)),
-          child: const SizedBox.expand(),
-        ),
-      ),
-    );
-  }
-}
-
-class _HatchedHpPainter extends CustomPainter {
-  final double ratio;
-
-  const _HatchedHpPainter({required this.ratio});
+  _RaidBossCardBackdropPainter({required this.accent});
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (ratio <= 0) return;
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.1),
+        radius: 0.85,
+        colors: [
+          accent.withValues(alpha: 0.22),
+          Colors.transparent,
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), glowPaint);
 
-    final fillWidth = size.width * ratio;
-    final fillRect = Rect.fromLTWH(0, 0, fillWidth, size.height);
+    final ringPaint = Paint()
+      ..color = accent.withValues(alpha: 0.14)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    final center = Offset(size.width * 0.5, size.height * 0.45);
+    canvas.drawCircle(center, 84, ringPaint);
+    canvas.drawCircle(center, 68, ringPaint);
 
-    canvas.save();
-    canvas.clipRect(fillRect);
-
-    final basePaint = Paint()
-      ..shader = const LinearGradient(
-        colors: [Color(0xFFE05A36), Color(0xFFF07842)],
-      ).createShader(fillRect);
-    canvas.drawRect(fillRect, basePaint);
-
-    final stripePaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.24)
-      ..strokeWidth = 3.0
-      ..style = PaintingStyle.stroke;
-
-    const step = 10.0;
-    for (double x = -size.height; x < fillWidth + size.height; x += step) {
+    for (int i = 0; i < 8; i++) {
+      final angle = (math.pi * 2 / 8) * i;
       canvas.drawLine(
-        Offset(x, size.height),
-        Offset(x + size.height, 0),
-        stripePaint,
+        Offset(center.dx + math.cos(angle) * 68,
+            center.dy + math.sin(angle) * 68),
+        Offset(center.dx + math.cos(angle) * 84,
+            center.dy + math.sin(angle) * 84),
+        ringPaint,
       );
     }
-
-    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _HatchedHpPainter oldDelegate) {
-    return oldDelegate.ratio != ratio;
-  }
-}
-
-/// 블루 프로그레스 바 (팀 누적 거리 / 현재 랩 거리 / 기여도)
-class _BlueProgressBar extends StatelessWidget {
-  final double ratio;
-  final double height;
-
-  const _BlueProgressBar({required this.ratio, this.height = 10});
-
-  @override
-  Widget build(BuildContext context) {
-    final clamped = ratio.clamp(0.0, 1.0);
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: const Color(0xFFE6ECF2),
-        borderRadius: BorderRadius.circular(height / 2),
-      ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: FractionallySizedBox(
-          widthFactor: clamped,
-          child: Container(
-            height: height,
-            decoration: BoxDecoration(
-              color: const Color(0xFF2B79B9),
-              borderRadius: BorderRadius.circular(height / 2),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 참여자 4열 그리드 + 플레이어 이름 + 거리 + 준비 완료 배지
-class _ParticipantsGridSection extends StatelessWidget {
-  final List<RaidParticipantRank> rankings;
-
-  const _ParticipantsGridSection({required this.rankings});
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: rankings.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 4,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 8,
-        childAspectRatio: 0.64,
-      ),
-      itemBuilder: (context, idx) {
-        final r = rankings[idx];
-        final isFemaleStyle = idx % 2 == 0;
-        final playerLabel = r.isMe ? '${r.nickname} (나)' : r.nickname;
-
-        return Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFFDCE7F2),
-                    border: Border.all(
-                      color: r.isMe
-                          ? const Color(0xFF2B79B9)
-                          : const Color(0xFFC5D5E6),
-                      width: 2,
-                    ),
-                  ),
-                  child: Icon(
-                    isFemaleStyle ? Icons.face_3_rounded : Icons.face_rounded,
-                    size: 32,
-                    color: isFemaleStyle
-                        ? const Color(0xFF334E68)
-                        : const Color(0xFF243B53),
-                  ),
-                ),
-                Positioned(
-                  right: -1,
-                  bottom: 0,
-                  child: Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF4CAF50),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              playerLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: r.isMe ? FontWeight.w800 : FontWeight.w700,
-                color: r.isMe
-                    ? const Color(0xFF2B79B9)
-                    : const Color(0xFF10253B),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '${r.distanceKm.toStringAsFixed(1)} km',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF475569),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFFD9F2DF),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Text(
-                '준비 완료',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF2D8A4E),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// 하단 내비게이션 바 (홈 / 레이드 / 설정 — '노드' 탭 제거 및 레이드 아이콘 교체 완료)
-class _RaidBottomNavBar extends StatelessWidget {
-  final int currentIndex;
-  final ValueChanged<int> onTap;
-
-  const _RaidBottomNavBar({required this.currentIndex, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    const items = [
-      (icon: Icons.home_rounded, label: '홈'),
-      (icon: Icons.local_fire_department_rounded, label: '레이드'),
-      (icon: Icons.settings_rounded, label: '설정'),
-    ];
-
-    final safeIndex = currentIndex.clamp(0, items.length - 1);
-
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Color(0xFFE6ECF2))),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 58,
-          child: Row(
-            children: List.generate(items.length, (i) {
-              final selected = i == safeIndex;
-              final color = selected
-                  ? const Color(0xFF2B79B9)
-                  : const Color(0xFF6B7B8C);
-              return Expanded(
-                child: InkWell(
-                  onTap: () => onTap(i),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(items[i].icon, size: 22, color: color),
-                      const SizedBox(height: 3),
-                      Text(
-                        items[i].label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: selected
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-String _formatComma(int value) {
-  final s = value.toString();
-  final buf = StringBuffer();
-  for (int i = 0; i < s.length; i++) {
-    if (i > 0 && (s.length - i) % 3 == 0) {
-      buf.write(',');
-    }
-    buf.write(s[i]);
-  }
-  return buf.toString();
+  bool shouldRepaint(covariant _RaidBossCardBackdropPainter oldDelegate) =>
+      oldDelegate.accent != accent;
 }
